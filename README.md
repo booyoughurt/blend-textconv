@@ -126,7 +126,7 @@ jobs:
 
 ## Git LFS
 
-Works as-is. Git LFS hands textconv the real file contents, not the LFS pointer.
+Not tested yet. For committed versions git may hand textconv the small LFS pointer instead of the real file. Then the output is a short error rather than a scene, and the diff of your working copy still works. Reports welcome.
 
 ## Test
 
