@@ -5,10 +5,10 @@ B="${BLENDER:-blender}"; export BLENDER="$B"
 HERE="$(cd "$(dirname "$0")" && pwd)"; T="$(mktemp -d)"; cd "$T"
 git init -q
 python "$HERE/blend_textconv.py" --install >/dev/null
-"$B" -b --factory-startup --python-expr "import bpy;bpy.ops.wm.save_as_mainfile(filepath='a.blend')" >/dev/null
+"$B" -b --factory-startup --python-expr "import bpy;bpy.ops.wm.save_as_mainfile(filepath='a.blend')" >/dev/null 2>&1
 git add . && git -c user.name=t -c user.email=t@t commit -qm init
 
-edit() { "$B" -b a.blend --python-expr "import bpy;$1;bpy.ops.wm.save_mainfile()" >/dev/null; }
+edit() { "$B" -b a.blend --python-expr "import bpy;$1;bpy.ops.wm.save_mainfile()" >/dev/null 2>&1; }
 expect() {  # $1 label, $2 regex that must appear in the diff
   if git diff | grep -qE "$2"; then echo "PASS $1"; else echo "FAIL $1"; git diff; exit 1; fi
   git checkout -q a.blend
@@ -77,9 +77,11 @@ if git lfs version >/dev/null 2>&1; then
 else
   echo "SKIP git LFS (not installed)"
 fi
-# --global install must write into git's HOME, never the real user profile.
-H="$(mktemp -d)"
+# --global install must land where git itself looks (HOME / XDG_CONFIG_HOME), never elsewhere.
+H="$(mktemp -d)"; G="$(mktemp -d)"
 HOME="$H" python "$HERE/blend_textconv.py" --install --global >/dev/null
-HOME="$H" git config --global diff.blend.textconv >/dev/null && grep -qx '\*.blend diff=blend' "$H/.config/git/attributes" \
-  && echo "PASS global install" || { echo "FAIL global install"; exit 1; }
+cd "$G" && git init -q
+HOME="$H" git config --global diff.blend.textconv >/dev/null \
+  && HOME="$H" git check-attr diff x.blend | grep -q 'diff: blend' \
+  && echo "PASS global install" || { echo "FAIL global install"; HOME="$H" git check-attr diff x.blend; exit 1; }
 echo "all passed"
