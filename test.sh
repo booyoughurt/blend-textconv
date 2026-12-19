@@ -40,6 +40,14 @@ edit "bpy.data.scenes.new('Shot2')"
 expect "second scene" '^\+scene Shot2 '
 edit "g=bpy.data.node_groups.new('Scatter','GeometryNodeTree');m=bpy.data.objects['Cube'].modifiers.new('GN','NODES');m.node_group=g"
 expect "geometry nodes" '^\+  modifier GN:NODES .*node_group=Scatter'
+edit "d=bpy.data.objects['Cube'].driver_add('location',2).driver;d.expression='frame/10'"
+expect "driver added" "^\\+  driver location\\[2\\] SCRIPTED expr='frame/10'"
+edit "o=bpy.data.objects['Cube'];o.modifiers.new('P','PARTICLE_SYSTEM');o.particle_systems[0].settings.count=77"
+expect "particles added" '^\+particle_settings .*count=77'
+edit "(bpy.ops.object.grease_pencil_add if bpy.app.version >= (4,3,0) else bpy.ops.object.gpencil_add)(type='MONKEY')"
+expect "grease pencil added" '^\+  layer .* strokes='
+edit "bpy.data.meshes['Cube'].vertices[0].co.z=5"
+expect "mesh bounds" '^\+  bounds min=.* max=\[1.0, 1.0, 5.0\]'
 
 # Huge scene: 1M-vertex mesh plus 2000 objects must still dump in reasonable time.
 edit "bpy.ops.mesh.primitive_grid_add(x_subdivisions=1000,y_subdivisions=1000);[bpy.context.scene.collection.objects.link(bpy.data.objects.new(f'E{i}',None)) for i in range(2000)]"

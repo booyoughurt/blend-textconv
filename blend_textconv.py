@@ -127,6 +127,17 @@ def dump():
                 emit(f"  prop {k}={value(o[k])}")
         if o.animation_data and o.animation_data.action:
             emit(f"  action={o.animation_data.action.name}")
+        drivers(o)
+        for ps in o.particle_systems:
+            emit(f"  particles {ps.name} settings={ps.settings.name if ps.settings else '-'} seed={ps.seed}")
+
+    def drivers(d, indent="  "):
+        ad = getattr(d, "animation_data", None)
+        for fc in sorted(ad.drivers if ad else [], key=lambda f: (f.data_path, f.array_index)):
+            dr = fc.driver
+            vars_ = ", ".join(f"{v.name}<-{t.id.name if t.id else '-'}.{t.data_path or t.bone_target or t.transform_type}"
+                              for v in dr.variables for t in v.targets[:1])
+            emit(f"{indent}driver {fc.data_path}[{fc.array_index}] {dr.type} expr={dr.expression!r} vars=[{vars_}]")
 
     def mesh(me):
         co = [num(x) for x in flat(me.vertices, "co", 3)]
@@ -136,6 +147,12 @@ def dump():
         uvs = [num(x) for x in flat(uv.data, "uv", 2)] if uv else []
         emit(f"mesh {label(me)} verts={len(me.vertices)} edges={len(me.edges)} faces={len(me.polygons)} "
              f"geometry={fingerprint(co, loops, sizes)} uv={fingerprint(uvs) if uv else '-'}")
+        if co:  # bounds show roughly where a geometry edit happened, which the fingerprint can't
+            lo = [num(min(co[i::3]), 3) for i in range(3)]
+            hi = [num(max(co[i::3]), 3) for i in range(3)]
+            emit(f"  bounds min={lo} max={hi}")
+        if me.shape_keys:
+            drivers(me.shape_keys)
         keys = me.shape_keys.key_blocks if me.shape_keys else []
         if keys:
             emit(f"  shape_keys={[k.name for k in keys]}")
@@ -176,6 +193,27 @@ def dump():
             shown = keys if len(keys) <= MAX_KEYS else f"{len(keys)} keys {keys[0]}..{keys[-1]} #{fingerprint(keys)}"
             emit(f"  {fc.data_path}[{fc.array_index}] keys={shown}")
 
+    def particles(p):
+        emit(f"particle_settings {label(p)} {settings(p)}".rstrip())
+
+    def pencil(g):
+        # Legacy grease pencil (<4.3) has layers->frames->strokes; GPv3 (4.3+) layers->frames->drawing.
+        emit(f"grease_pencil {label(g)} layers={len(g.layers)}")
+        for layer in sorted(g.layers, key=lambda l: getattr(l, "info", None) or l.name):
+            sig = []
+            for f in layer.frames:
+                strokes = getattr(f, "strokes", None)
+                if strokes is not None:
+                    sig.append((f.frame_number, [(len(st.points), [vec(pt.co, 3) for pt in st.points]) for st in strokes]))
+                else:
+                    dw = getattr(f, "drawing", None)
+                    pos = []
+                    if dw is not None and "position" in dw.attributes:
+                        pos = [num(x, 3) for x in flat(dw.attributes["position"].data, "vector", 3)]
+                    sig.append((f.frame_number, len(getattr(dw, "strokes", [])) if dw else 0, pos))
+            emit(f"  layer {getattr(layer, 'info', None) or layer.name} frames={len(layer.frames)} "
+                 f"strokes={fingerprint(sig)}")
+
     section("scenes", scenes)
     for o in by_name(bpy.data.objects):
         section(f"object {o.name}", obj, o)
@@ -198,6 +236,11 @@ def dump():
         section(f"collection {c.name}", lambda c=c: emit(
             f"collection {label(c)} objects={sorted(o.name for o in c.objects)}"
             + (f" children={sorted(ch.name for ch in c.children)}" if c.children else "")))
+    for p in by_name(bpy.data.particles):
+        section(f"particles {p.name}", particles, p)
+    for coll_name in ("grease_pencils", "grease_pencils_v3"):
+        for g in by_name(getattr(bpy.data, coll_name, [])):
+            section(f"grease_pencil {g.name}", pencil, g)
     for lib in by_name(bpy.data.libraries):
         emit(f"library {lib.name} path={lib.filepath}")
 

@@ -74,7 +74,10 @@ Add `--no-textconv` to any git command to see the raw binary diff again.
 | `  modifier` / `  constraint` | the type plus **every setting changed from its default**, such as `levels=3` or `node_group=Scatter` |
 | `  light` / `  camera` | color, energy, lens, clipping and any other changed setting |
 | `  prop` | custom properties, so game metadata like `health=100` is diffed too |
-| `mesh` | vertex, edge and face counts, plus a **geometry fingerprint** and a **UV fingerprint**. Move one vertex and the fingerprint changes. |
+| `mesh` | vertex, edge and face counts, a **geometry fingerprint** and a **UV fingerprint** (move one vertex and the fingerprint changes), the **bounding box** so you can see roughly where the edit happened, and shape keys |
+| `  driver` | every driver's expression and the variables it reads |
+| `  particles` / `particle_settings` | particle systems on each object and every changed setting, such as `count=5000` |
+| `grease_pencil` / `  layer` | layers, frame counts and a stroke fingerprint. Works with both the old and the new (4.3+) grease pencil. |
 | `armature` / `bone` | every bone's parent, head and tail |
 | `material` / `world` / `node_group` | every node, its input values, and every link between nodes, for shaders and geometry nodes alike |
 | `action` | every animated channel with its keyframes. Long mocap curves are shortened to a count, a range and a fingerprint. |
@@ -132,16 +135,16 @@ The same summary works offline: `sh pr-summary.sh main > summary.md`.
 BLENDER=/path/to/blender sh test.sh
 ```
 
-This makes a throwaway repo and checks 18 cases: saving with no changes gives no diff; moving
+This makes a throwaway repo and checks 22 cases: saving with no changes gives no diff; moving
 an object, editing a vertex, changing a material, adding keyframes, deleting an object, adding
 a modifier, changing a light, quaternion rotation, Unicode names, armatures, multiple scenes and
-geometry nodes each show up; plus a 1M-vertex scene, a corrupt file, the PR summary, Git LFS and `--install --global`.
-CI runs the suite on Blender 2.93, 3.6, 4.2 and 5.0.
+geometry nodes, drivers, particles, grease pencil and mesh bounds each show up; plus a 1M-vertex scene, a corrupt file, the PR summary, Git LFS and `--install --global`.
+**Tested:** all 22 pass on Blender **2.93.18, 3.6.23, 4.2.23 and 5.2** (Windows). CI repeats the suite on Linux for every push.
 
 ## Limits
 
-- It shows *that* a mesh changed and its new counts, not which vertices moved.
-- Grease pencil strokes, drivers and particle settings aren't listed yet. PRs welcome.
+- For meshes it shows the counts, the fingerprint and the bounding box, not a list of every vertex
+  that moved. That's on purpose: a full vertex dump would make diffs of real models unreadable.
 - Each side of a diff starts Blender once, which takes about 1–2 s. After that it's cached.
 - It makes diffs readable. It doesn't merge `.blend` files, so keep using LFS locking for
   shared assets.
