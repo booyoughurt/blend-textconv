@@ -10,7 +10,8 @@ status=0
 err=$(mktemp)
 for f in $files; do
   echo; echo "### \`$f\`"; echo
-  if out=$(git diff "$BASE"...HEAD -- "$f" 2>"$err") && ! grep -q "blend-textconv:" "$err"; then
+  # No textconv cache here: it writes a git note, which fails on CI runners with no git identity.
+  if out=$(git -c diff.blend.cachetextconv=false diff "$BASE"...HEAD -- "$f" 2>"$err") && ! grep -q "blend-textconv:" "$err"; then
     echo '```diff'; printf '%s\n' "$out" | sed '1,/^+++ /d'; echo '```'
   else
     status=1
