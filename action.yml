@@ -28,4 +28,6 @@ runs:
         export BLENDER="$RUNNER_TEMP/blender-$V-linux-x64/blender"
         python3 "$GITHUB_ACTION_PATH/blend_textconv.py" --install
         BASE="${{ inputs.base }}"
-        sh "$GITHUB_ACTION_PATH/pr-summary.sh" "${BASE:-origin/${{ github.base_ref }}}" >> "$GITHUB_STEP_SUMMARY"
+        # Shown on the run's summary page and in the log. pipefail keeps the script's exit code.
+        set -o pipefail
+        sh "$GITHUB_ACTION_PATH/pr-summary.sh" "${BASE:-origin/${{ github.base_ref }}}" | tee -a "$GITHUB_STEP_SUMMARY"
