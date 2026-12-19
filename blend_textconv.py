@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 """blend-textconv: readable `git diff` for Blender .blend files.
 
-  python blend_textconv.py scene.blend        print the scene as stable text
-  python blend_textconv.py --install          set up git in the current repo
-  python blend_textconv.py --install --global set up git for every repo
+Usage:
+  python blend_textconv.py FILE.blend          print the scene as stable, diffable text
+  python blend_textconv.py --install           enable for the current git repo
+  python blend_textconv.py --install --global  enable for every repo on this machine
+  python blend_textconv.py --version
 
-Env BLENDER overrides the Blender executable (default: `blender` on PATH).
-Works with Blender 2.80 and newer, including custom builds.
+Set BLENDER=/path/to/blender if Blender is not on PATH.
+Supports Blender 2.80 and newer, official and custom builds.
+
+https://github.com/OWNER/blend-textconv  (MIT)
 """
-import hashlib, os, shutil, subprocess, sys
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+
+__version__ = "1.0.0"
 
 MARK = "@@BTC "    # prefix on every dump line, so Blender's own log lines can be dropped
 MAX_KEYS = 30      # longer keyframe lists are summarised as count + fingerprint
@@ -55,7 +65,7 @@ def dump():
         parts = []
         for p in block.bl_rna.properties:
             try:
-                if p.is_readonly or p.identifier in ("name", "show_expanded", "is_active"):
+                if p.is_readonly or p.identifier in ("name", "show_expanded", "is_active", "active"):
                     continue
                 if p.type == "POINTER":
                     ref = getattr(block, p.identifier)
@@ -94,6 +104,14 @@ def dump():
                  f"{num(s.unit_settings.scale_length)}")
             emit(f"  camera={s.camera.name if s.camera else '-'} world={s.world.name if s.world else '-'}")
 
+    def drivers(d, indent="  "):
+        ad = getattr(d, "animation_data", None)
+        for fc in sorted(ad.drivers if ad else [], key=lambda f: (f.data_path, f.array_index)):
+            dr = fc.driver
+            vars_ = ", ".join(f"{v.name}<-{t.id.name if t.id else '-'}.{t.data_path or t.bone_target or t.transform_type}"
+                              for v in dr.variables for t in v.targets[:1])
+            emit(f"{indent}driver {fc.data_path}[{fc.array_index}] {dr.type} expr={dr.expression!r} vars=[{vars_}]")
+
     def rotation(o):
         if o.rotation_mode == "QUATERNION":
             return f"quat={vec(o.rotation_quaternion)}"
@@ -130,14 +148,6 @@ def dump():
         drivers(o)
         for ps in o.particle_systems:
             emit(f"  particles {ps.name} settings={ps.settings.name if ps.settings else '-'} seed={ps.seed}")
-
-    def drivers(d, indent="  "):
-        ad = getattr(d, "animation_data", None)
-        for fc in sorted(ad.drivers if ad else [], key=lambda f: (f.data_path, f.array_index)):
-            dr = fc.driver
-            vars_ = ", ".join(f"{v.name}<-{t.id.name if t.id else '-'}.{t.data_path or t.bone_target or t.transform_type}"
-                              for v in dr.variables for t in v.targets[:1])
-            emit(f"{indent}driver {fc.data_path}[{fc.array_index}] {dr.type} expr={dr.expression!r} vars=[{vars_}]")
 
     def mesh(me):
         co = [num(x) for x in flat(me.vertices, "co", 3)]
@@ -312,6 +322,8 @@ def run(path):
 if __name__ == "__main__":
     if "bpy" in sys.modules:
         dump()
+    elif sys.argv[1:2] == ["--version"]:
+        print(f"blend-textconv {__version__}")
     elif sys.argv[1:2] == ["--install"]:
         install("--global" in sys.argv)
     elif len(sys.argv) == 2 and not sys.argv[1].startswith("-"):

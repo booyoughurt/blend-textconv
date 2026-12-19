@@ -1,5 +1,10 @@
 # blend-textconv
 
+[![test](https://github.com/OWNER/blend-textconv/actions/workflows/test.yml/badge.svg)](https://github.com/OWNER/blend-textconv/actions/workflows/test.yml)
+![Blender 2.80+](https://img.shields.io/badge/Blender-2.80%2B-orange)
+![Python 3](https://img.shields.io/badge/Python-3-blue)
+[![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 **See what changed inside a `.blend` file, right in `git diff`.**
 
 Git can't read Blender files, so every change looks the same:
@@ -34,7 +39,7 @@ It's one Python file, with no add-on and nothing to change in how you work.
 You need **Python 3**, **Blender 2.80 or newer** (official or custom builds) and **git**.
 
 ```sh
-git clone https://github.com/<you>/blend-textconv
+git clone https://github.com/OWNER/blend-textconv
 cd my-blender-project
 python ../blend-textconv/blend_textconv.py --install
 ```
@@ -99,7 +104,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, lfs: true }
-      - uses: <you>/blend-textconv@main
+      - uses: OWNER/blend-textconv@main
         with: { blender-version: "4.2.0" }
 ```
 
@@ -149,6 +154,10 @@ geometry nodes, drivers, particles, grease pencil and mesh bounds each show up; 
 - It makes diffs readable. It doesn't merge `.blend` files, so keep using LFS locking for
   shared assets.
 
+## Contributing
+
+Issues and PRs are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
-MIT
+[MIT](LICENSE)
