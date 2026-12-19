@@ -147,7 +147,7 @@ This makes a throwaway repo and checks 23 cases: saving with no changes gives no
 an object, editing a vertex, changing a material, adding keyframes, deleting an object, adding
 a modifier, changing a light, quaternion rotation, Unicode names, armatures, multiple scenes and
 geometry nodes, drivers, particles, grease pencil and mesh bounds each show up; plus a 1M-vertex scene, a corrupt file, the PR summary (including failing loudly), Git LFS and `--install --global`.
-**Tested:** all 23 pass on Blender **2.93.18, 3.6.23, 4.2.23 and 5.2** (Windows). CI repeats the suite on Linux for every push.
+**Tested:** all 23 pass on Blender **2.93.18, 3.6.23, 4.2.23 and 5.2** on Windows, and on **2.93.18, 3.6.23, 4.2.23 and 5.0.0** on Linux in CI for every push.
 
 ## Limits
 
