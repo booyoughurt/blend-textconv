@@ -10,7 +10,7 @@ Usage:
 Set BLENDER=/path/to/blender if Blender is not on PATH.
 Supports Blender 2.80 and newer, official and custom builds.
 
-https://github.com/OWNER/blend-textconv  (MIT)
+https://github.com/booyoughurt/blend-textconv  (MIT)
 """
 import hashlib
 import os
