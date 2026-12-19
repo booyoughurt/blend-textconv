@@ -1,5 +1,9 @@
-name: blend-diff
-description: Write a readable diff of every changed .blend file to the job summary.
+name: Blender .blend Diff
+description: Readable diffs of changed Blender .blend files in pull requests (objects, transforms, materials, modifiers, animation).
+author: booyoughurt
+branding:
+  icon: box
+  color: orange
 inputs:
   blender-version:
     description: Blender version to download, e.g. "4.2.23", or "latest". Must be at least as new as your files.

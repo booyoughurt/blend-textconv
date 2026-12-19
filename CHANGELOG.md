@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 — 2026-12-19
+
+- GitHub Marketplace listing: unique action name ("Blender .blend Diff"), description and branding.
+
 ## 1.0.0 — 2026-12-19
 
 First release.
