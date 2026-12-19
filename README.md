@@ -104,9 +104,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, lfs: true }
-      - uses: booyoughurt/blend-textconv@main
-        with: { blender-version: "4.2.0" }
+      - uses: booyoughurt/blend-textconv@v1
 ```
+
+It downloads the newest Blender by default. To pin one, add
+`with: { blender-version: "4.2.23" }`, but it must be at least as new as the Blender that
+saved your files. If a file can't be read, the check fails and the summary says why.
 
 The same summary works offline: `sh pr-summary.sh main > summary.md`.
 
@@ -140,11 +143,11 @@ The same summary works offline: `sh pr-summary.sh main > summary.md`.
 BLENDER=/path/to/blender sh test.sh
 ```
 
-This makes a throwaway repo and checks 22 cases: saving with no changes gives no diff; moving
+This makes a throwaway repo and checks 23 cases: saving with no changes gives no diff; moving
 an object, editing a vertex, changing a material, adding keyframes, deleting an object, adding
 a modifier, changing a light, quaternion rotation, Unicode names, armatures, multiple scenes and
-geometry nodes, drivers, particles, grease pencil and mesh bounds each show up; plus a 1M-vertex scene, a corrupt file, the PR summary, Git LFS and `--install --global`.
-**Tested:** all 22 pass on Blender **2.93.18, 3.6.23, 4.2.23 and 5.2** (Windows). CI repeats the suite on Linux for every push.
+geometry nodes, drivers, particles, grease pencil and mesh bounds each show up; plus a 1M-vertex scene, a corrupt file, the PR summary (including failing loudly), Git LFS and `--install --global`.
+**Tested:** all 23 pass on Blender **2.93.18, 3.6.23, 4.2.23 and 5.2** (Windows). CI repeats the suite on Linux for every push.
 
 ## Limits
 

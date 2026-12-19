@@ -315,7 +315,15 @@ def run(path):
     lines = [l[len(MARK):] for l in text.splitlines(True) if l.startswith(MARK)]
     if not lines:
         err = (p.stderr.decode("utf-8", "replace") + text)[-1500:]
-        sys.exit(f"blend-textconv: Blender could not read {path}\n{err}")
+        hint = ""
+        with open(path, "rb") as f:
+            magic = f.read(7)
+        # A real .blend (plain, gzip or zstd) that won't open almost always comes from a newer Blender.
+        if magic.startswith((b"BLENDER", b"\x1f\x8b", b"\x28\xb5\x2f\xfd")):
+            ver = subprocess.run([blender, "--version"], capture_output=True).stdout.decode("utf-8", "replace")
+            hint = (f"\nHint: this file may come from a newer Blender than "
+                    f"{(ver.splitlines() or ['the one set in BLENDER'])[0].strip()}. Point BLENDER at a newer build.")
+        sys.exit(f"blend-textconv: Blender could not read {path}\n{err}{hint}")
     sys.stdout.buffer.write("".join(lines).encode("utf-8"))
 
 

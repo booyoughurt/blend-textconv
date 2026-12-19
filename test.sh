@@ -66,6 +66,11 @@ git -c user.name=t -c user.email=t@t commit -qam grow
 sh "$HERE/pr-summary.sh" "$MAIN" > summary.md
 grep -q '^### `a.blend`' summary.md && grep -q '^+  loc=.*scale=\[2.0, 2.0, 2.0\]' summary.md \
   && echo "PASS PR summary" || { echo "FAIL PR summary"; cat summary.md; exit 1; }
+# ...and a file that can't be converted must fail the summary loudly, not pass silently.
+git checkout -q a.blend
+if GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=diff.blend.textconv GIT_CONFIG_VALUE_0="BLENDER=no-such-blender python $HERE/blend_textconv.py" \
+   GIT_CONFIG_KEY_1=diff.blend.cachetextconv GIT_CONFIG_VALUE_1=false sh "$HERE/pr-summary.sh" "$MAIN" > bad-summary.md 2>/dev/null; then echo "FAIL summary hid an error"; exit 1; fi
+grep -q 'Could not convert' bad-summary.md && echo "PASS PR summary reports failures"
 
 # Git LFS: committed versions must be converted from the real file, not the LFS pointer.
 if git lfs version >/dev/null 2>&1; then
