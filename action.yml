@@ -15,15 +15,8 @@ runs:
         set -e
         sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6
         V="${{ inputs.blender-version }}"; MM="${V%.*}"
-        curl -sSL "https://download.blender.org/release/Blender$MM/blender-$V-linux-x64.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+        curl -fsSL "https://download.blender.org/release/Blender$MM/blender-$V-linux-x64.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
         export BLENDER="$RUNNER_TEMP/blender-$V-linux-x64/blender"
         python3 "$GITHUB_ACTION_PATH/blend_textconv.py" --install
-        BASE="${{ inputs.base }}"; BASE="${BASE:-origin/${{ github.base_ref }}}"
-        {
-          echo "## .blend changes"
-          files=$(git diff --name-only "$BASE"...HEAD -- '*.blend')
-          [ -z "$files" ] && echo "No .blend files changed."
-          for f in $files; do
-            echo "### \`$f\`"; echo '```diff'; git diff "$BASE"...HEAD -- "$f" | tail -n +5; echo '```'
-          done
-        } >> "$GITHUB_STEP_SUMMARY"
+        BASE="${{ inputs.base }}"
+        sh "$GITHUB_ACTION_PATH/pr-summary.sh" "${BASE:-origin/${{ github.base_ref }}}" >> "$GITHUB_STEP_SUMMARY"

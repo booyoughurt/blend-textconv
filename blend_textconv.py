@@ -6,107 +6,202 @@
   python blend_textconv.py --install --global set up git for every repo
 
 Env BLENDER overrides the Blender executable (default: `blender` on PATH).
+Works with Blender 2.80 and newer, including custom builds.
 """
 import hashlib, os, shutil, subprocess, sys
 
-MARK = "@@BTC "  # every dump line is prefixed so Blender's own log lines can be dropped
+MARK = "@@BTC "    # prefix on every dump line, so Blender's own log lines can be dropped
+MAX_KEYS = 30      # longer keyframe lists are summarised as count + fingerprint
 
+
+# ---------------------------------------------------------------- inside Blender
 
 def dump():
     import bpy
     out = []
     emit = out.append
-    r = lambda v, n=4: [round(x, n) + 0.0 for x in v]  # +0.0 turns -0.0 into 0.0
-    by_name = lambda coll: sorted(coll, key=lambda d: d.name)
+
+    def num(x, n=4):
+        return round(x, n) + 0.0  # +0.0 turns -0.0 into 0.0
+
+    def vec(v, n=4):
+        return [num(x, n) for x in v]
 
     def value(v):
+        if isinstance(v, float):
+            return num(v, 3)
+        if hasattr(v, "to_dict"):
+            return v.to_dict()
         if hasattr(v, "__len__") and not isinstance(v, str):
-            return r(v, 3)
-        return round(v, 3) + 0.0 if isinstance(v, float) else v
+            return [value(x) for x in v]
+        return v
+
+    def by_name(coll):
+        # Linked datablocks can share a name with local ones: library path breaks the tie.
+        return sorted(coll, key=lambda d: (d.name, d.library.filepath if getattr(d, "library", None) else ""))
+
+    def label(d):
+        return d.name + (f" [{d.library.filepath}]" if getattr(d, "library", None) else "")
+
+    def section(name, fn, *args):
+        # One odd datablock or a renamed API in some Blender build must not kill the whole diff.
+        try:
+            fn(*args)
+        except Exception as e:
+            emit(f"! {name}: {type(e).__name__}: {e}")
 
     def settings(block):
-        # Simple RNA properties that differ from their defaults: modifier, light, camera settings.
-        out = []
+        """Simple settings that differ from their defaults (modifiers, lights, cameras)."""
+        parts = []
         for p in block.bl_rna.properties:
-            if p.is_readonly or p.identifier in ("name", "show_expanded") or p.type not in (
-                    "BOOLEAN", "INT", "FLOAT", "ENUM", "STRING") or getattr(p, "is_array", False):
+            try:
+                if p.is_readonly or p.identifier in ("name", "show_expanded", "is_active"):
+                    continue
+                if p.type == "POINTER":
+                    ref = getattr(block, p.identifier)
+                    if isinstance(ref, bpy.types.ID):
+                        parts.append(f"{p.identifier}={ref.name}")
+                    continue
+                if p.type not in ("BOOLEAN", "INT", "FLOAT", "ENUM", "STRING"):
+                    continue
+                if getattr(p, "is_array", False) or (p.type == "ENUM" and p.is_enum_flag):
+                    continue
+                v = value(getattr(block, p.identifier))
+                if v != value(p.default):
+                    parts.append(f"{p.identifier}={v}")
+            except Exception:
                 continue
-            if p.type == "ENUM" and p.is_enum_flag:
-                continue
-            v = getattr(block, p.identifier)
-            if value(v) != value(p.default):
-                out.append(f"{p.identifier}={value(v)}")
-        return " ".join(out)
+        return " ".join(parts)
 
-    s = bpy.context.scene
-    emit(f"scene {s.name} engine={s.render.engine} frames={s.frame_start}-{s.frame_end} "
-         f"fps={s.render.fps} res={s.render.resolution_x}x{s.render.resolution_y} "
-         f"units={s.unit_settings.system}/{s.unit_settings.scale_length}")
-    if s.camera:
-        emit(f"  camera={s.camera.name}")
+    def fingerprint(*arrays):
+        h = hashlib.sha1()
+        for a in arrays:
+            h.update(repr(a).encode())
+        return h.hexdigest()[:12]
 
-    for o in by_name(bpy.data.objects):
-        emit(f"object {o.name} type={o.type} parent={o.parent.name if o.parent else '-'}"
+    def flat(coll, attr, width, cast=float):
+        # foreach_get reads a whole mesh in one call: millions of verts in well under a second.
+        buf = [cast(0)] * (len(coll) * width)
+        if buf:
+            coll.foreach_get(attr, buf)
+        return buf
+
+    def scenes():
+        for s in by_name(bpy.data.scenes):
+            emit(f"scene {label(s)} engine={s.render.engine} frames={s.frame_start}-{s.frame_end} "
+                 f"fps={s.render.fps} res={s.render.resolution_x}x{s.render.resolution_y}"
+                 f"@{s.render.resolution_percentage}% units={s.unit_settings.system}/"
+                 f"{num(s.unit_settings.scale_length)}")
+            emit(f"  camera={s.camera.name if s.camera else '-'} world={s.world.name if s.world else '-'}")
+
+    def rotation(o):
+        if o.rotation_mode == "QUATERNION":
+            return f"quat={vec(o.rotation_quaternion)}"
+        if o.rotation_mode == "AXIS_ANGLE":
+            return f"axis_angle={vec(o.rotation_axis_angle)}"
+        return f"rot={vec(o.rotation_euler)}" + ("" if o.rotation_mode == "XYZ" else f" {o.rotation_mode}")
+
+    def obj(o):
+        emit(f"object {label(o)} type={o.type} parent={o.parent.name if o.parent else '-'}"
+             + (f":{o.parent_bone}" if o.parent_type == "BONE" else "")
              + (" hidden" if o.hide_render else ""))
-        emit(f"  loc={r(o.location)} rot={r(o.rotation_euler)} scale={r(o.scale)}")
-        if o.type == "MESH":
-            emit(f"  mesh={o.data.name} dims={r(o.dimensions, 3)}")
+        emit(f"  loc={vec(o.location)} {rotation(o)} scale={vec(o.scale)}")
+        if o.data is not None:
+            emit(f"  data={label(o.data)}" + (f" dims={vec(o.dimensions, 3)}" if o.type == "MESH" else ""))
+        if o.type in ("LIGHT", "CAMERA"):
+            extra = f" color={vec(o.data.color, 3)}" if o.type == "LIGHT" else ""
+            emit(f"  {o.type.lower()}{extra} {settings(o.data)}".rstrip())
+        if o.instance_type == "COLLECTION" and o.instance_collection:
+            emit(f"  instances={o.instance_collection.name}")
         for m in o.modifiers:
             emit(f"  modifier {m.name}:{m.type} {settings(m)}".rstrip())
-        if o.type in ("LIGHT", "CAMERA"):
-            d = o.data
-            extra = f" color={r(d.color, 3)}" if o.type == "LIGHT" else ""
-            emit(f"  {o.type.lower()}={d.name}{extra} {settings(d)}".rstrip())
-        for k in sorted(o.keys()):
-            if not k.startswith("_"):
-                emit(f"  prop {k}={value(o[k]) if isinstance(o[k], (int, float, str)) else repr(o[k])}")
         for c in o.constraints:
-            emit(f"  constraint {c.name}:{c.type}")
+            emit(f"  constraint {c.name}:{c.type} {settings(c)}".rstrip())
+        if o.vertex_groups:
+            emit(f"  vertex_groups={[g.name for g in o.vertex_groups]}")
         mats = [sl.material.name if sl.material else "-" for sl in o.material_slots]
         if mats:
             emit("  materials=" + ", ".join(mats))
+        for k in sorted(o.keys()):
+            if not k.startswith("_") and k not in ("cycles", "cycles_visibility"):
+                emit(f"  prop {k}={value(o[k])}")
         if o.animation_data and o.animation_data.action:
             emit(f"  action={o.animation_data.action.name}")
 
-    for me in by_name(bpy.data.meshes):
-        # Fingerprint of rounded vertex positions + face indices: any real geometry edit changes it.
-        h = hashlib.sha1()
-        for v in me.vertices:
-            h.update(repr(r(v.co)).encode())
-        for p in me.polygons:
-            h.update(repr(tuple(p.vertices)).encode())
-        emit(f"mesh {me.name} verts={len(me.vertices)} edges={len(me.edges)} "
-             f"faces={len(me.polygons)} uv_layers={len(me.uv_layers)} geometry={h.hexdigest()[:12]}")
+    def mesh(me):
+        co = [num(x) for x in flat(me.vertices, "co", 3)]
+        loops = flat(me.loops, "vertex_index", 1, int)
+        sizes = flat(me.polygons, "loop_total", 1, int)
+        uv = me.uv_layers.active
+        uvs = [num(x) for x in flat(uv.data, "uv", 2)] if uv else []
+        emit(f"mesh {label(me)} verts={len(me.vertices)} edges={len(me.edges)} faces={len(me.polygons)} "
+             f"geometry={fingerprint(co, loops, sizes)} uv={fingerprint(uvs) if uv else '-'}")
+        keys = me.shape_keys.key_blocks if me.shape_keys else []
+        if keys:
+            emit(f"  shape_keys={[k.name for k in keys]}")
+        if me.materials:
+            emit(f"  materials={[m.name if m else '-' for m in me.materials]}")
 
-    for m in by_name(bpy.data.materials):
-        emit(f"material {m.name} users={m.users}")
-        if m.node_tree:
-            for n in sorted(m.node_tree.nodes, key=lambda n: n.name):
-                emit(f"  node {n.name}:{n.bl_idname}")
-                for i in n.inputs:
-                    if not i.is_linked and hasattr(i, "default_value"):
-                        emit(f"    {i.identifier}={value(i.default_value)}")
-            for l in sorted(m.node_tree.links, key=lambda l: (l.to_node.name, l.to_socket.identifier)):
-                emit(f"  link {l.from_node.name}.{l.from_socket.identifier} -> "
-                     f"{l.to_node.name}.{l.to_socket.identifier}")
+    def armature(a):
+        emit(f"armature {label(a)} bones={len(a.bones)}")
+        for b in sorted(a.bones, key=lambda b: b.name):
+            emit(f"  bone {b.name} parent={b.parent.name if b.parent else '-'} "
+                 f"head={vec(b.head_local, 3)} tail={vec(b.tail_local, 3)}")
 
-    for a in by_name(bpy.data.actions):
+    def tree(t, indent="  "):
+        for n in sorted(t.nodes, key=lambda n: n.name):
+            extra = f" group={n.node_tree.name}" if getattr(n, "node_tree", None) else ""
+            emit(f"{indent}node {n.name}:{n.bl_idname}{extra}")
+            for i in n.inputs:
+                if not i.is_linked and hasattr(i, "default_value"):
+                    try:
+                        emit(f"{indent}  {i.identifier}={value(i.default_value)}")
+                    except Exception:
+                        pass
+        for l in sorted(t.links, key=lambda l: (l.to_node.name, l.to_socket.identifier,
+                                                l.from_node.name, l.from_socket.identifier)):
+            emit(f"{indent}link {l.from_node.name}.{l.from_socket.identifier} -> "
+                 f"{l.to_node.name}.{l.to_socket.identifier}")
+
+    def shaded(kind, d):
+        emit(f"{kind} {label(d)} users={d.users}")
+        if getattr(d, "node_tree", None):
+            tree(d.node_tree)
+
+    def action(a):
         fr = a.frame_range
-        emit(f"action {a.name} frames={round(fr[0], 2)}-{round(fr[1], 2)} users={a.users}")
+        emit(f"action {label(a)} frames={num(fr[0], 2)}-{num(fr[1], 2)} users={a.users}")
         for fc in sorted(fcurves(a), key=lambda f: (f.data_path, f.array_index)):
-            keys = [(round(k.co[0], 2), round(k.co[1], 3) + 0.0) for k in fc.keyframe_points]
-            emit(f"  {fc.data_path}[{fc.array_index}] keys={keys}")
+            keys = [(num(k.co[0], 2), num(k.co[1], 3)) for k in fc.keyframe_points]
+            shown = keys if len(keys) <= MAX_KEYS else f"{len(keys)} keys {keys[0]}..{keys[-1]} #{fingerprint(keys)}"
+            emit(f"  {fc.data_path}[{fc.array_index}] keys={shown}")
 
+    section("scenes", scenes)
+    for o in by_name(bpy.data.objects):
+        section(f"object {o.name}", obj, o)
+    for me in by_name(bpy.data.meshes):
+        section(f"mesh {me.name}", mesh, me)
+    for a in by_name(bpy.data.armatures):
+        section(f"armature {a.name}", armature, a)
+    for m in by_name(bpy.data.materials):
+        section(f"material {m.name}", shaded, "material", m)
+    for w in by_name(bpy.data.worlds):
+        section(f"world {w.name}", shaded, "world", w)
+    for g in by_name(bpy.data.node_groups):
+        section(f"node_group {g.name}", lambda g=g: (emit(f"node_group {label(g)} type={g.bl_idname}"), tree(g)))
+    for a in by_name(bpy.data.actions):
+        section(f"action {a.name}", action, a)
     for i in by_name(i for i in bpy.data.images if i.type != "RENDER_RESULT"):
-        emit(f"image {i.name} path={i.filepath} size={list(i.size)}"
-             + (" packed" if i.packed_file else ""))
+        section(f"image {i.name}", lambda i=i: emit(
+            f"image {label(i)} path={i.filepath} size={list(i.size)}" + (" packed" if i.packed_file else "")))
     for c in by_name(bpy.data.collections):
-        emit(f"collection {c.name} objects={sorted(o.name for o in c.objects)}"
-             + (f" children={sorted(ch.name for ch in c.children)}" if c.children else ""))
+        section(f"collection {c.name}", lambda c=c: emit(
+            f"collection {label(c)} objects={sorted(o.name for o in c.objects)}"
+            + (f" children={sorted(ch.name for ch in c.children)}" if c.children else "")))
     for lib in by_name(bpy.data.libraries):
         emit(f"library {lib.name} path={lib.filepath}")
 
-    sys.stdout.write("".join(MARK + line + "\n" for line in out))
+    sys.stdout.buffer.write("".join(MARK + line + "\n" for line in out).encode("utf-8"))
     sys.stdout.flush()
 
 
@@ -118,42 +213,57 @@ def fcurves(action):
     return list(getattr(action, "fcurves", []))
 
 
-def git(*args):
-    subprocess.run(["git", *args], check=True)
+# ---------------------------------------------------------------- outside Blender
+
+def git(*args, check=True):
+    return subprocess.run(["git", *args], check=check, capture_output=True, text=True).stdout.strip()
 
 
 def install(global_):
     blender = os.environ.get("BLENDER") or shutil.which("blender")
     if not blender:
         sys.exit("Blender not found: put it on PATH or set BLENDER=/path/to/blender first.")
-    cmd = f'"{sys.executable}" "{os.path.abspath(__file__)}"'
+    # Forward slashes: git runs textconv through sh, also on Windows, where backslashes are escapes.
+    fwd = lambda p: p.replace("\\", "/")
+    cmd = f'"{fwd(sys.executable)}" "{fwd(os.path.abspath(__file__))}"'
     if os.environ.get("BLENDER"):
-        cmd = f'BLENDER="{blender}" {cmd}'  # git runs textconv through sh, also on Windows
+        cmd = f'BLENDER="{fwd(blender)}" {cmd}'
     scope = ["--global"] if global_ else []
     git("config", *scope, "diff.blend.textconv", cmd)
     git("config", *scope, "diff.blend.cachetextconv", "true")
-    git("config", *scope, "diff.blend.binary", "true")
     if global_:
-        path = os.path.expanduser("~/.config/git/attributes")
+        home = os.environ.get("HOME") or os.path.expanduser("~")  # git's idea of home, also on Windows
+        path = git("config", "--global", "core.attributesFile", check=False)
+        if not path:
+            base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+            path = os.path.join(base, "git", "attributes")
+        if path.startswith("~"):
+            path = home + path[1:]
         os.makedirs(os.path.dirname(path), exist_ok=True)
     else:
-        path = ".gitattributes"
+        path = os.path.join(git("rev-parse", "--show-toplevel"), ".gitattributes")
     line = "*.blend diff=blend"
-    existing = open(path).read() if os.path.exists(path) else ""
+    existing = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
     if line not in existing.splitlines():
-        with open(path, "a") as f:
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
             f.write(("\n" if existing and not existing.endswith("\n") else "") + line + "\n")
-    print(f"Installed. textconv = {cmd}\nAttributes in {path}. Try: git log -p -- '*.blend'")
+    print(f"blend-textconv installed.\n  textconv:   {cmd}\n  attributes: {path}\n"
+          f"Try: git log -p -- '*.blend'")
 
 
 def run(path):
-    p = subprocess.run([os.environ.get("BLENDER", "blender"), "-b", "--factory-startup", path,
-                        "--python", os.path.abspath(__file__), "--"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    lines = [l[len(MARK):] for l in p.stdout.splitlines(True) if l.startswith(MARK)]
-    if p.returncode or not lines:
-        sys.exit(f"blend-textconv: Blender could not read {path}\n{p.stderr[-2000:]}")
-    sys.stdout.write("".join(lines))
+    blender = os.environ.get("BLENDER", "blender")
+    try:
+        p = subprocess.run([blender, "-b", "--factory-startup", path, "--python", os.path.abspath(__file__), "--"],
+                           capture_output=True)
+    except FileNotFoundError:
+        sys.exit(f"blend-textconv: Blender not found at '{blender}'. Set BLENDER=/path/to/blender.")
+    text = p.stdout.decode("utf-8", "replace")
+    lines = [l[len(MARK):] for l in text.splitlines(True) if l.startswith(MARK)]
+    if not lines:
+        err = (p.stderr.decode("utf-8", "replace") + text)[-1500:]
+        sys.exit(f"blend-textconv: Blender could not read {path}\n{err}")
+    sys.stdout.buffer.write("".join(lines).encode("utf-8"))
 
 
 if __name__ == "__main__":

@@ -29,5 +29,49 @@ expect "object deleted" '^-object Light type=LIGHT'
 edit "m=bpy.data.objects['Cube'].modifiers.new('Sub','SUBSURF');m.levels=3"
 expect "modifier added" '^\+  modifier Sub:SUBSURF .*levels=3'
 edit "bpy.data.lights['Light'].energy=50"
-expect "light changed" '^\+  light=Light .*energy=50'
+expect "light changed" '^\+  light .*energy=50'
+edit "o=bpy.data.objects['Cube'];o.rotation_mode='QUATERNION';o.rotation_quaternion=(0.7071,0,0,0.7071)"
+expect "quaternion rotation" '^\+  loc=.* quat=\[0.7071, 0.0, 0.0, 0.7071\]'
+edit "bpy.data.objects['Cube'].name='Würfel_立方体'"
+expect "unicode names" '^\+object Würfel_立方体 type=MESH'
+edit "bpy.ops.object.armature_add()"
+expect "armature added" '^\+  bone Bone parent=- head='
+edit "bpy.data.scenes.new('Shot2')"
+expect "second scene" '^\+scene Shot2 '
+edit "g=bpy.data.node_groups.new('Scatter','GeometryNodeTree');m=bpy.data.objects['Cube'].modifiers.new('GN','NODES');m.node_group=g"
+expect "geometry nodes" '^\+  modifier GN:NODES .*node_group=Scatter'
+
+# Huge scene: 1M-vertex mesh plus 2000 objects must still dump in reasonable time.
+edit "bpy.ops.mesh.primitive_grid_add(x_subdivisions=1000,y_subdivisions=1000);[bpy.context.scene.collection.objects.link(bpy.data.objects.new(f'E{i}',None)) for i in range(2000)]"
+start=$(date +%s); python "$HERE/blend_textconv.py" a.blend > big.txt; secs=$(( $(date +%s) - start ))
+grep -q '^mesh Grid verts=1002001 ' big.txt && [ "$secs" -lt 60 ] && echo "PASS huge scene (${secs}s, $(wc -l < big.txt) lines)" || { echo "FAIL huge scene (${secs}s)"; exit 1; }
+git checkout -q a.blend
+
+# A file Blender can't open must fail with a clear message, not hang or print garbage.
+echo "not a blend" > bad.blend
+if python "$HERE/blend_textconv.py" bad.blend >/dev/null 2>err.txt; then echo "FAIL bad file accepted"; exit 1; fi
+grep -q "could not read" err.txt && echo "PASS bad file gives a clear error"
+# PR summary (what the GitHub Action posts): branch off, change the file, summarise vs main.
+MAIN=$(git branch --show-current); git checkout -q -b feature
+edit "bpy.data.objects['Cube'].scale=(2,2,2)"
+git -c user.name=t -c user.email=t@t commit -qam grow
+sh "$HERE/pr-summary.sh" "$MAIN" > summary.md
+grep -q '^### `a.blend`' summary.md && grep -q '^+  loc=.*scale=\[2.0, 2.0, 2.0\]' summary.md \
+  && echo "PASS PR summary" || { echo "FAIL PR summary"; cat summary.md; exit 1; }
+
+# Git LFS: committed versions must be converted from the real file, not the LFS pointer.
+if git lfs version >/dev/null 2>&1; then
+  L="$(mktemp -d)"; cd "$L"; git init -q; git lfs install --local >/dev/null; git lfs track '*.blend' >/dev/null
+  python "$HERE/blend_textconv.py" --install >/dev/null
+  cp "$T/a.blend" a.blend; git add . && git -c user.name=t -c user.email=t@t commit -qm a
+  edit "bpy.data.objects['Cube'].location.x=7"; git -c user.name=t -c user.email=t@t commit -qam b
+  git show HEAD | grep -q '^+  loc=\[7.0' && echo "PASS git LFS" || { echo "FAIL git LFS"; git show HEAD; exit 1; }
+else
+  echo "SKIP git LFS (not installed)"
+fi
+# --global install must write into git's HOME, never the real user profile.
+H="$(mktemp -d)"
+HOME="$H" python "$HERE/blend_textconv.py" --install --global >/dev/null
+HOME="$H" git config --global diff.blend.textconv >/dev/null && grep -qx '\*.blend diff=blend' "$H/.config/git/attributes" \
+  && echo "PASS global install" || { echo "FAIL global install"; exit 1; }
 echo "all passed"
